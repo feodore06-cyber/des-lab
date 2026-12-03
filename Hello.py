@@ -456,7 +456,8 @@ if user:
             st.query_params.clear()
             st.rerun()
 
-    nav = st.columns(len(NAV[:8]) + 1)
+    nav_box = st.container(key="bm_nav")
+    nav = nav_box.columns(len(NAV[:8]) + 1)
     for column, entry in zip(nav[:len(NAV)], NAV):
         with column:
             # a page_link renders but does not navigate for function-defined pages; a button that

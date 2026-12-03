@@ -74,7 +74,7 @@ header[data-testid="stHeader"] {
   font-family: Georgia, "Times New Roman", "Songti SC", serif;
   font-size: 1.18rem; letter-spacing: -.01em; color: var(--bm-ink);
 }
-.bm-nav .stButton > button {
+.st-key-bm_nav .stButton > button {
   width: 100%;
   border: 1px solid transparent;
   background: transparent;
@@ -85,7 +85,7 @@ header[data-testid="stHeader"] {
   transition: background 140ms var(--bm-ease), color 140ms var(--bm-ease),
               border-color 140ms var(--bm-ease);
 }
-.bm-nav .stButton > button:not(:disabled):hover {
+.st-key-bm_nav .stButton > button:not(:disabled):hover {
   background: rgba(11, 31, 75, .05);
   border-color: var(--bm-line);
   color: var(--bm-ink);
@@ -163,6 +163,17 @@ header[data-testid="stHeader"] {
   box-shadow: var(--bm-ring);
 }
 .stButton > button:disabled { opacity: .45; transform: none; box-shadow: none; }
+
+
+/* the label lives in a nested <p>; without this it keeps the dark body colour on a navy fill */
+.stButton > button[kind=primary] p, .stButton > button[kind=primary] span,
+.stFormSubmitButton > button[kind=primary] p, .stFormSubmitButton > button[kind=primary] span {
+  color: #fff !important;
+}
+.stButton > button p, .stDownloadButton > button p, .stFormSubmitButton > button p {
+  margin: 0;
+  font-weight: 550;
+}
 
 /* ============ inputs ============ */
 [data-testid="stTextInput"] input, [data-testid="stNumberInput"] input,
