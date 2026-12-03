@@ -1,5 +1,8 @@
 """Decide whether two results may be compared at all, before any difference is calculated."""
 
+import re
+import unicodedata
+
 DIRECTLY = "directly_comparable"
 CAVEATS = "comparable_with_caveats"
 NOT_COMPARABLE = "not_comparable"
@@ -23,6 +26,26 @@ def _text(value) -> str:
 
 def _definition(item: dict) -> str:
     return (_text(item.get("definition")) + " " + _text(item.get("formula"))).strip().lower()
+
+
+def _method(item: dict) -> str:
+    """How the number was measured: method first, then the free-text field if it is separate."""
+    return (_text(item.get("method")) or _text(item.get("measurement_method"))).strip().lower()
+
+
+def _norm(text: str) -> str:
+    """Normalise conservatively: keep every character, its order and its operators.
+
+    Only formatting is removed (width, case, spacing). Dropping non-Latin characters would make
+    "木质素质量除以生物质质量" and "蛋白质质量除以生物质质量" look identical, and turning the text
+    into a set of words would make "mass a / mass b" and "mass b / mass a" look identical. Both are
+    different formulas and must stay different here.
+    """
+    value = unicodedata.normalize("NFKC", str(text or "")).strip().lower()
+    for source, target in (("×", "*"), ("÷", "/"), ("／", "/"), ("／", "/"), ("·", "*"),
+                           ("–", "-"), ("—", "-")):
+        value = value.replace(source, target)
+    return re.sub(r"\s+", " ", value)
 
 
 def _denominator(definition: str) -> str:
@@ -53,8 +76,18 @@ def check(mine: dict, theirs: dict, mine_item: dict | None = None,
     mine_definition = _definition(mine_item)
     theirs_definition = _definition(theirs_item)
     mine_unit, theirs_unit = _unit(mine_item), _unit(theirs_item)
+    mine_method, theirs_method = _method(mine_item), _method(theirs_item)
 
-    if mine_definition and theirs_definition:
+    mine_feed = _text((mine or {}).get("feedstock")).lower()
+    theirs_feed = _text((theirs or {}).get("feedstock")).lower()
+
+    if not mine_definition and not theirs_definition:
+        return {"status": INSUFFICIENT,
+                "reasons": ["neither side says what the number means (no definition, no formula)"],
+                "blocking": []}
+    if not mine_definition or not theirs_definition:
+        blocking.append("one side does not define what the number means")
+    else:
         mine_den, theirs_den = _denominator(mine_definition), _denominator(theirs_definition)
         if mine_den and theirs_den and mine_den != theirs_den:
             blocking.append(
@@ -62,25 +95,36 @@ def check(mine: dict, theirs: dict, mine_item: dict | None = None,
                 f"the other per {theirs_den.replace('yield_on_', '').replace('recovery_on_', '').replace('_', ' ')}")
         elif mine_den != theirs_den:
             reasons.append("one side names its denominator and the other does not")
-    elif not mine_definition and not theirs_definition:
-        return {"status": INSUFFICIENT,
-                "reasons": ["neither side says what the number means (no definition, no formula)"],
-                "blocking": []}
-    elif not mine_definition or not theirs_definition:
-        blocking.append("one side does not define what the number means")
+        # full-string, order-preserving comparison: a different formula is a different meaning
+        if _norm(mine_definition) != _norm(theirs_definition):
+            reasons.append("the definitions are not worded the same")
 
-    if mine_unit and theirs_unit and mine_unit != theirs_unit:
-        blocking.append(f"the units differ ({mine_unit} vs {theirs_unit})")
+    if mine_unit and theirs_unit:
+        if mine_unit != theirs_unit:
+            blocking.append(f"the units differ ({mine_unit} vs {theirs_unit})")
+    elif not mine_unit and not theirs_unit:
+        reasons.append("neither side states its unit")
+    else:
+        reasons.append("one side does not state its unit")
+
+    if mine_method and theirs_method:
+        if mine_method != theirs_method:
+            reasons.append(f"the measurement methods differ ({mine_method} vs {theirs_method})")
+    elif not mine_method and not theirs_method:
+        reasons.append("neither side states its measurement method")
+    else:
+        reasons.append("one side does not state its measurement method")
+
+    if mine_feed and theirs_feed:
+        if mine_feed != theirs_feed:
+            reasons.append("the raw material is not the same")
+    else:
+        reasons.append("the raw material is not stated on both sides")
 
     if mine_item.get("name") and theirs_item.get("name") \
             and mine_item["name"] != theirs_item["name"]:
         reasons.append(f"the variables are different ({mine_item['name']} vs "
                        f"{theirs_item['name']})")
-
-    if str((mine or {}).get("feedstock") or "").strip().lower() != \
-            str((theirs or {}).get("feedstock") or "").strip().lower() and \
-            (mine or {}).get("feedstock") and (theirs or {}).get("feedstock"):
-        reasons.append("the raw material is not the same")
 
     if blocking:
         return {"status": NOT_COMPARABLE, "reasons": blocking + reasons, "blocking": blocking}
@@ -91,7 +135,10 @@ def check(mine: dict, theirs: dict, mine_item: dict | None = None,
                 "reasons": ["one run per condition, so the difference cannot be separated "
                             "from run-to-run noise"],
                 "blocking": []}
-    return {"status": DIRECTLY, "reasons": ["same definition, unit, material and method"],
+    # every item below was actually compared above, and every one was stated on both sides
+    return {"status": DIRECTLY,
+            "reasons": ["same definition, unit, raw material and method (each stated on both "
+                        "sides), and at least 2 replicates"],
             "blocking": []}
 
 

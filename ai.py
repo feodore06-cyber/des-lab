@@ -261,6 +261,71 @@ SUGGEST_SYSTEM = (
 )
 
 
+NORMALISE_SYSTEM = (
+    "You map spreadsheet column headers to standard variable names for a materials lab. "
+    "Return a JSON array of objects with exactly these keys: original, key, unit, data_type, role. "
+    "Use lowercase snake_case keys, no units inside the key. data_type is one of "
+    "number, text, category, boolean. role is one of independent, controlled, dependent, derived, "
+    "metadata. If a header carries no meaning (empty, 'nan', 'Unnamed: 3', a bare number), return "
+    "key as an empty string and say so in data_type 'text'. Never invent a unit that is not in the "
+    "header. Return only the JSON array."
+)
+
+
+def normalise_columns(columns: list, samples: list = None, language: str = "en") -> list:
+    """Ask the model to name the columns; [] when unavailable, so the caller keeps the local rules.
+
+    Deliberately dumb about safety: it does not decide whether a header is usable - the caller
+    checks that - it only proposes names.
+    """
+    config = settings()
+    names = [str(value) for value in (columns or []) if str(value).strip() != ""]
+    if not config["key"] or not names:
+        return []
+    try:
+        # building the body can fail too: sample rows may hold dates or other objects that json
+        # cannot serialise, and that must degrade to the local rules instead of raising
+        payload = {
+            "model": config["model"],
+            "temperature": 0,
+            "messages": [
+                {"role": "system", "content": NORMALISE_SYSTEM},
+                {"role": "user", "content": json.dumps(
+                    {"columns": [str(value) for value in (columns or [])],
+                     "sample_rows": (samples or [])[:3], "language": language},
+                    ensure_ascii=False, default=str)},
+            ],
+        }
+        request = urllib.request.Request(
+            config["base"] + "/chat/completions",
+            data=json.dumps(payload, default=str).encode("utf-8"),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + config["key"]},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            body = json.load(response)
+        raw = str(body["choices"][0]["message"]["content"]).strip()
+        for fence in ("```json", "```"):
+            raw = raw.replace(fence, "")
+        parsed = json.loads(raw.strip())
+    except (urllib.error.URLError, TimeoutError, OSError, KeyError, TypeError, ValueError, IndexError,
+            json.JSONDecodeError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    out = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        out.append({"original": str(item.get("original") or ""),
+                    "key": str(item.get("key") or ""),
+                    "unit": str(item.get("unit") or ""),
+                    "data_type": str(item.get("data_type") or ""),
+                    "role": str(item.get("role") or "")})
+    return out
+
+
 def suggest_variables(project_name: str, language: str = "en") -> list:
     """Propose the variables worth recording for a project, or [] when unavailable."""
     config = settings()

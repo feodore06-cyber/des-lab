@@ -23,7 +23,13 @@ class ComparabilityTests(unittest.TestCase):
         self.assertEqual(c.check(ROW, ROW, YIELD, YIELD)["status"], c.CAVEATS)
 
     def test_the_same_metric_with_replicates_is_directly_comparable(self):
-        self.assertEqual(c.check(ROW, ROW, YIELD, YIELD, replicates=3)["status"], c.DIRECTLY)
+        # this used to pass because a missing measurement method was silently counted as "same
+        # method"; the second review found that as a bug, so the fixture now states the method
+        stated = dict(YIELD, method="Klason, 72% H2SO4")
+        self.assertEqual(c.check(ROW, ROW, stated, stated, replicates=3)["status"], c.DIRECTLY)
+
+    def test_a_metric_without_a_stated_method_is_only_comparable_with_caveats(self):
+        self.assertEqual(c.check(ROW, ROW, YIELD, YIELD, replicates=3)["status"], c.CAVEATS)
 
     def test_a_missing_unit_of_meaning_is_insufficient_information(self):
         bare = {"name": "x", "unit": "%"}

@@ -11,6 +11,19 @@ import research
 
 # units are matched inside brackets, or as a trailing token - never as letters inside a word,
 # otherwise "HBA" would be read as hours
+# headers that carry no meaning: pandas invents "Unnamed: 3" for an empty cell, and a blank
+# cell can also arrive as the string "nan"
+INVALID_HEADER = re.compile(r"^(?:nan|none|nat|unnamed(?::\s*\d+)?|column\s*\d*|\d+)$", re.I)
+
+
+def _is_invalid(text: str) -> bool:
+    value = str(text or "").strip()
+    if not value:
+        # a blank header carries no meaning either; the regex cannot match an empty string
+        return True
+    return bool(INVALID_HEADER.match(value))
+
+
 UNITS = [
     ("°c", "°c"), ("℃", "°c"), ("celsius", "°c"), ("c", "°c"),
     ("pct", "%"), ("percent", "%"), ("vv", "v/v"), ("vol", "v/v"),
@@ -97,6 +110,11 @@ def _concept(text: str) -> str:
 def suggest(original: str) -> dict:
     """Propose name, unit, type, role and a confidence for one original column header."""
     text = str(original or "")
+    if _is_invalid(text):
+        # no name at all: the column is offered but not included by default
+        return {"original": text, "name": "", "unit": "", "data_type": "text",
+                "role": "covariate", "confidence": "low",
+                "why": "no usable header"}
     unit = _unit(text)
     concept = _concept(text)
     role = ROLE_BY_CONCEPT.get(concept, "covariate")
@@ -152,11 +170,24 @@ def ai_suggest(columns: list, samples: list, language: str = "en") -> list:
     for column in columns:
         local = suggest(column)
         remote = by_original.get(column) or {}
-        key = research.normalise_name(remote.get("key") or local["name"]) or local["name"]
+        model_key = str(remote.get("key") or "").strip() if remote else ""
+        if remote and not model_key:
+            # the model was asked and said "no usable name": do not invent one from the local rules
+            out.append({**local, "name": "", "unit": "", "confidence": "low",
+                        "why": local["why"] + "; the model reported no usable name"})
+            continue
+        key = research.normalise_name(model_key or local["name"]) or local["name"]
         unit = str(remote.get("unit") or "").strip() or local["unit"]
+        bad_remote = bool(remote) and _is_invalid(remote.get("key") or key)
+        if _is_invalid(column) or bad_remote:
+            # an invalid header stays unnamed no matter what the model answers
+            key, unit, confidence = "", "", "low"
+            why = local["why"] + "; ignored a model name for a header with no meaning"
+        else:
+            confidence = "high" if remote else local["confidence"]
+            why = local["why"] + ("; model agreed" if remote else "")
         out.append({**local, "name": key, "unit": unit,
-                    "confidence": "high" if remote else local["confidence"],
-                    "why": local["why"] + ("; model agreed" if remote else "")})
+                    "confidence": confidence, "why": why})
     return out
 
 

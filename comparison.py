@@ -25,6 +25,8 @@ def convert(value, from_unit: str, to_unit: str):
         number = float(value)
     except (TypeError, ValueError):
         return None
+    if not math.isfinite(number):
+        return None
     source, target = unit_family(from_unit), unit_family(to_unit)
     if not source or source != target:
         return None
@@ -37,6 +39,8 @@ def relative_difference(a, b):
         first, second = float(a), float(b)
     except (TypeError, ValueError):
         return None
+    if not (math.isfinite(first) and math.isfinite(second)):
+        return None
     if first == 0:
         return None
     return (second - first) / abs(first) * 100.0
@@ -47,9 +51,13 @@ def replicate_stats(values) -> dict:
     clean = []
     for value in values or []:
         try:
-            clean.append(float(value))
+            number = float(value)
         except (TypeError, ValueError):
             continue
+        if not math.isfinite(number):
+            # NaN would poison the mean; Infinity cannot be averaged at all
+            continue
+        clean.append(number)
     if not clean:
         return {"n": 0, "mean": None, "sd": None}
     mean = sum(clean) / len(clean)
