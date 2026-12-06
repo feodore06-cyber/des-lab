@@ -34,6 +34,9 @@ from i18n import language_switch, t
 
 ITERATIONS = 200_000
 SESSION_KEY = "auth_user"
+READONLY_KEY = "readonly_share"
+SHARE_TOKEN = "thena-report-2026"
+SHARE_USER = "Thena"
 ROLE_SUPERVISOR = "supervisor"
 ROLE_INTERN = "intern"
 EXPIRY_KEY = "expires_at"
@@ -143,6 +146,7 @@ def load_users() -> dict:
 
 
 def save_users(users: dict) -> None:
+    require_write()
     """Write the accounts to users.json and, when configured, to the database."""
     path = users_path()
     tmp = path.with_suffix(".tmp")
@@ -201,6 +205,7 @@ def _find_user(users: dict, identifier: str) -> str | None:
 
 def add_user(identifier: str, password: str, role: str = ROLE_INTERN,
              supervisor: str | None = None, expires=None) -> str:
+    require_write()
     """Create an account. The identifier is an e-mail address (new style) or a username (legacy)."""
     identifier = (identifier or "").strip()
     if "@" in identifier:
@@ -376,6 +381,7 @@ def data_owners(username: str | None) -> list:
 
 
 def set_team(username: str, role: str = ROLE_INTERN, supervisor: str | None = None, expires=None) -> None:
+    require_write()
     moment = _parse_moment(expires) if expires else None
     if store.enabled():
         store.account_set_team(username, role, supervisor, moment)
@@ -425,6 +431,7 @@ def admins() -> set:
 
 
 def set_admin(username: str, flag: bool) -> None:
+    require_write()
     """Promote or demote an account; this is what the Team page writes."""
     if store.enabled():
         store.account_set_admin(username, flag)
@@ -523,6 +530,7 @@ def _token_mark_used(digest: str) -> None:
 
 
 def create_reset_token(identifier: str) -> str | None:
+    require_write()
     """Issue a one-time password-reset token. Unknown accounts get None (no account enumeration)."""
     name = _find_user(load_users(), identifier)
     if not name:
@@ -561,6 +569,29 @@ def reset_link(token: str) -> str:
     suffix = f"?{RESET_PARAM}={token}"
     return base.rstrip("/") + "/" + suffix if base else suffix
 
+
+
+def is_readonly() -> bool:
+    """A share-link session may look but not change anything."""
+    try:
+        return bool(st.session_state.get(READONLY_KEY))
+    except Exception:
+        return False
+
+
+def require_write() -> None:
+    """Called by every write path; refuses politely instead of failing deep inside the code."""
+    if is_readonly():
+        raise PermissionError("This is a read-only share link; changes are disabled.")
+
+
+def share_login(token: str) -> str | None:
+    """Return the account a valid share token belongs to, and mark the session read-only."""
+    if not token or token != SHARE_TOKEN:
+        return None
+    st.session_state[SESSION_KEY] = SHARE_USER
+    st.session_state[READONLY_KEY] = True
+    return SHARE_USER
 
 def current_user() -> str | None:
     """The signed-in account; an idle session signs itself out after SESSION_TIMEOUT_H hours."""
@@ -694,6 +725,7 @@ IMAGE_LIMIT_BYTES = 8 * 1024 * 1024  # one picture; the number of pictures is un
 
 def add_image(username: str, sample_id: str, category: str, note: str,
               filename: str, mime: str, payload: bytes, project: str | None = None) -> int:
+    require_write()
     """Store one picture against a run. Refuses oversized or non-image files."""
     if not payload:
         raise ValueError("The file is empty.")
@@ -799,6 +831,7 @@ def project_statuses(username: str | None) -> dict:
 
 
 def set_project_status(username: str, name: str, status: str) -> None:
+    require_write()
     if not store.enabled():
         return
     store.project_set_status(username, name, status)
@@ -830,6 +863,7 @@ def project_formulation(username: str | None, name: str) -> dict:
 
 
 def set_project_formulation(username: str, name: str, formulation: dict) -> None:
+    require_write()
     payload = json.dumps(dict(formulation), ensure_ascii=False)
     if store.enabled():
         store.project_formulation_set(username, name, payload)
@@ -862,6 +896,7 @@ def _save_local_projects(mapping: dict) -> None:
 
 
 def create_project(username: str, name: str) -> str:
+    require_write()
     """Make a project; names are trimmed and capped so they stay usable as a filter."""
     clean = " ".join(str(name or "").split())[:40]
     if not clean:
@@ -894,6 +929,7 @@ def _forget_cached_reads() -> None:
 
 
 def save_results(username: str, frame: pd.DataFrame, append: bool = True) -> Path | str:
+    require_write()
     """Store a results table: in Postgres when configured, otherwise in the user's folder."""
     if store.enabled():
         try:
@@ -974,6 +1010,7 @@ def _load_results_uncached(username: str) -> pd.DataFrame | None:
 
 
 def save_results(username: str, frame: pd.DataFrame, append: bool = True) -> Path | str:
+    require_write()
     """Write rows back to their owners; never into another team's space."""
     allowed = set(data_owners(username))
     work = schema.backfill(frame)  # fills des_hba / des_hbd / molar_ratio from an old label
@@ -1010,6 +1047,7 @@ def save_results(username: str, frame: pd.DataFrame, append: bool = True) -> Pat
 
 
 def save_recipe(username: str, frame: pd.DataFrame) -> Path | str:
+    require_write()
     """Keep a copy of a weighing list, in the database when configured."""
     tag = frame.attrs.get("tag") or time.strftime("%Y%m%d-%H%M%S")
     if store.enabled():
@@ -1205,6 +1243,7 @@ def login_form(logo_url: str | None = None) -> None:
             st.rerun()
 
 def rename_project(username: str, old: str, new: str) -> str:
+    require_write()
     """Rename a project: its record, every experiment row, and its formulation entry."""
     clean = " ".join(str(new or "").split())[:40]
     if not clean:
@@ -1242,6 +1281,7 @@ def rename_project(username: str, old: str, new: str) -> str:
     return clean
 
 def delete_project(username: str, name: str, force: bool = False) -> int:
+    require_write()
     """Delete a project and, when confirmed, every experiment inside it.
 
     Returns the number of experiments removed. Without ``force`` a project that still holds rows is
@@ -1302,6 +1342,7 @@ def project_visible_variables(username: str | None, name: str) -> list:
 
 
 def set_project_variables(username: str, name: str, values: list) -> None:
+    require_write()
     clean = []
     for value in values:
         text_value = " ".join(str(value or "").split())[:32]
@@ -1478,6 +1519,7 @@ def project_result(username: str | None, name: str) -> str:
 
 
 def set_project_result(username: str, name: str, variable: str) -> None:
+    require_write()
     if store.enabled():
         store.project_result_set(username, name, variable)
     _forget_cached_reads()
@@ -1609,6 +1651,7 @@ def variable_items(username: str | None, name: str) -> list:
 
 
 def set_variable_items(username: str, name: str, items: list) -> None:
+    require_write()
     cleaned = []
     for position, item in enumerate(items):
         if not item.get("name"):
@@ -1675,6 +1718,7 @@ def project_result_variables(username: str | None, name: str) -> list:
     return [item["name"] for item in items]
 
 def save_paper(username: str, doi: str, title: str, year, values: list) -> int:
+    require_write()
     """Store a paper together with the values extracted from it."""
     payload = json.dumps({"values": values}, ensure_ascii=False)
     if store.enabled():
@@ -1744,6 +1788,7 @@ def change_log(limit: int = 30) -> list:
     return list(reversed(log))[:limit]
 
 def rename_sample(username: str, project: str, old_id: str, new_id: str) -> int:
+    require_write()
     """Rename one run, keeping its measurements, photographs and history in place."""
     clean = str(new_id or "").strip()
     if not clean:
@@ -1778,6 +1823,7 @@ def rename_sample(username: str, project: str, old_id: str, new_id: str) -> int:
 
 
 def update_run_field(username: str, project: str, sample_id: str, field: str, value) -> int:
+    require_write()
     """Correct a run's field: the sample ID, or any variable, numeric or text."""
     field = str(field or "").strip()
     if not field or field in ("project", "_owner", "recorded_at"):
@@ -1820,6 +1866,7 @@ def update_run_field(username: str, project: str, sample_id: str, field: str, va
     return updated
 
 def delete_run(username: str, project: str, sample_id: str) -> int:
+    require_write()
     """Remove one run from one project. Nothing else is touched."""
     frame = load_results(username)
     if frame is None or frame.empty:

@@ -39,6 +39,11 @@ UNITS = [
 
 # token -> canonical concept; the unit suffix is added afterwards
 CONCEPTS = [
+    # the longest token wins, so the specific pairs are listed before the generic words
+    (("lignin recovery", "lignin_recovery", "回收率", "recovery"), "lignin_recovery"),
+    (("lignin yield", "lignin_yield", "木质素得率", "木质素产率"), "lignin_yield"),
+    (("milling time", "ball mill time", "ball_mill_time", "球磨时间", "milling"), "milling_time"),
+    (("stirring speed", "stirring", "搅拌速度", "搅拌转速"), "stir"),
     (("木质素", "lignin"), "lignin"),
     (("温度", "temperature", "temp"), "temperature"),
     (("反应时间", "反应时间", "reaction time", "reaction_time", "time", "时间"), "time"),
@@ -65,6 +70,9 @@ ROLE_BY_CONCEPT = {
     "ph": "independent",
     "moisture": "independent",
     "lignin": "dependent",
+    "lignin_recovery": "dependent",
+    "lignin_yield": "dependent",
+    "milling_time": "independent",
     "yield": "dependent",
     "purity": "dependent",
     "cellulose": "dependent",

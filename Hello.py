@@ -367,7 +367,15 @@ SPLASH = f"""
 
 st.set_page_config(page_title=APP_TITLE, page_icon=str(LOGO_MARK_PATH), layout="wide")
 st.markdown(STYLE, unsafe_allow_html=True)
+
+# a report link looks like ?share=TOKEN and opens a read-only view without a password
+_share = st.query_params.get("share")
+if _share and not st.session_state.get(auth.SESSION_KEY):
+    if auth.share_login(str(_share)):
+        st.session_state["share_banner"] = True
 st.markdown(f"<style>{theme.CSS}</style>", unsafe_allow_html=True)
+if st.session_state.get("share_banner"):
+    st.caption("Read-only share view: you can browse every project, but saving is disabled.")
 
 # Show the A*STAR intro once per browser session (about 3 seconds, then it fades away).
 if not st.session_state.get("_intro_shown"):
