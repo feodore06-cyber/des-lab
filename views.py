@@ -2471,6 +2471,46 @@ def results():
         _chart_tab(user, project)
 
 
+def software_help() -> None:
+    """Ask how to do something in Origin, MestReNova, Excel or Python."""
+    import help_library
+
+    st.title(t("help.title"))
+    st.write(t("help.intro"))
+
+    col_a, col_b = st.columns([1, 2])
+    software = col_a.selectbox(t("help.software"), list(help_library.SOFTWARE),
+                               key="help_software")
+    tasks = ["(" + t("help.any_task") + ")"] + help_library.task_names(software)
+    task = col_b.selectbox(t("help.task"), tasks, key=f"help_task_{software}")
+    chosen = "" if task.startswith("(") else task
+
+    st.caption(help_library.SOFTWARE[software]["blurb"])
+    question = st.text_area(t("help.question"), value=chosen,
+                            placeholder=t("help.question_ph"), key=f"help_q_{software}")
+
+    left, right = st.columns([1, 3])
+    asked = left.button(t("help.ask"), type="primary", key="help_ask")
+    if right.button(t("help.builtin"), key="help_builtin"):
+        steps = help_library.tips(software, chosen)
+        st.markdown("\n".join(f"- {step}" for step in steps))
+        st.caption(t("help.builtin_note"))
+
+    if asked:
+        answer = ai.explain_software(software, question or chosen)
+        if answer:
+            st.markdown(answer)
+            st.caption(t("help.ai_note"))
+        else:
+            st.info(t("help.ai_off"))
+            steps = help_library.tips(software, chosen)
+            st.markdown("\n".join(f"- {step}" for step in steps))
+
+    with st.expander(t("help.rules"), expanded=False):
+        for rule in help_library.GENERAL_RULES:
+            st.markdown(f"- {rule}")
+
+
 def guide():
     st.caption(t("guide.step"))
     st.title(t("guide.title"))

@@ -482,3 +482,43 @@ def classify_variables(project_name: str, description: str, variables: list) -> 
                     "unit": str(item.get("unit") or "").strip(),
                     "why": str(item.get("why") or "").strip()})
     return out
+
+SOFTWARE_SYSTEM = (
+    "You help a materials-science intern use desktop software (Origin, MestReNova, Excel, Python). "
+    "Answer in at most 8 short numbered steps. Name the menu path and the dialog, as in "
+    "'Analysis > Fitting > Linear Fit'. If the exact wording depends on the version, say so instead "
+    "of inventing a menu item. Never claim a result the user has not measured. End with one line "
+    "about what to record in the notebook so the step is reproducible."
+)
+
+
+def explain_software(software: str, question: str, language: str = "en") -> str | None:
+    """Return step-by-step help, or None when no model is configured or the call fails."""
+    config = settings()
+    text = " ".join(str(question or "").split())
+    if not config["key"] or not text:
+        return None
+    payload = {
+        "model": config["model"],
+        "temperature": 0.2,
+        "messages": [
+            {"role": "system", "content": SOFTWARE_SYSTEM},
+            {"role": "user", "content": json.dumps(
+                {"software": software, "question": text, "language": language},
+                ensure_ascii=False)},
+        ],
+    }
+    request = urllib.request.Request(
+        config["base"] + "/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + config["key"]},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            body = json.load(response)
+        return str(body["choices"][0]["message"]["content"]).strip() or None
+    except (urllib.error.URLError, TimeoutError, OSError, KeyError, TypeError, ValueError,
+            IndexError, json.JSONDecodeError):
+        return None

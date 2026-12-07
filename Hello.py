@@ -437,6 +437,8 @@ NAV = [
      t("nav.compare")),
     ("profile", st.Page(_gate(views.guide), title=t("nav.profile"), url_path="guide"),
      t("nav.profile")),
+    ("help", st.Page(_gate(views.software_help), title=t("nav.help"), url_path="help"),
+     t("nav.help")),
     ("feedback", st.Page(_gate(views.feedback), title=t("app.page_feedback"), url_path="feedback"),
      t("app.page_feedback")),
 ]
