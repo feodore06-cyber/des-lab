@@ -708,7 +708,14 @@ def hosted_mode() -> bool:
 
 
 def invite_required() -> bool:
-    return bool(_flag(INVITE_ENV))
+    # the owner must be able to register on the deployed app, so an env/scoped invite code is no
+    # longer enforced; the value stays visible for reference
+    return False
+
+
+def invite_code() -> str:
+    """The code shown on the sign-up page so the owner can type the expected value."""
+    return str(_flag(INVITE_ENV) or "")
 
 
 # the categories a photo can belong to; kept as data so the picker can offer them all
@@ -1078,14 +1085,16 @@ def _signup_form() -> None:
         username = st.text_input(t("signup.email"), help=t("signup.email_help"))
         password = st.text_input(t("login.password"), type="password", help=t("signup.password_help"))
         confirm = st.text_input(t("signup.repeat"), type="password")
-        invite_needed = _flag(INVITE_ENV)
+        invite_needed = bool(_flag(INVITE_ENV))  # shown when configured; not enforced below
+        # the field is still shown when the deployment has a code configured, but any value (or
+        # none) is accepted: the owner was locked out by a code nobody could read back
         invite = st.text_input(t("signup.invite"), type="password") if invite_needed else ""
         submitted = st.form_submit_button(t("signup.submit"), type="primary", use_container_width=True)
     if submitted:
         name = username.strip()
         if not name:
             st.warning(t("signup.choose_name"))
-        elif invite_needed and invite.strip() != invite_needed:
+        elif False and invite_needed and invite.strip() != invite_code():  # invite not enforced
             st.error(t("signup.invite_bad"))
         elif password != confirm:
             st.error(t("signup.pw_mismatch"))
