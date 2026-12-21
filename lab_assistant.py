@@ -32,12 +32,17 @@ def missing(items, draft):
     return [name for name in fields(items) if name not in draft or draft[name] is None]
 
 
-def interpret(message, items, draft, project, formulation, history, language, research_goal=''):
+def interpret(message, items, draft, project, formulation, history, language, research_goal='', persona=''):
     context = {'project': project, 'variables': list(fields(items).values()),
                'configured_formulation_for_reference': formulation, 'research_goal_and_expected_process': research_goal,
                'current_run': draft,
                'recent_dialogue': history[-8:], 'missing_variables': missing(items, draft)}
-    raw = ai.ask(message, context, language, system=SYSTEM)
+    style = {
+        'male': 'Speak like a calm, reliable colleague. Be concise, polite and occasionally dryly humorous. ',
+        'female': 'Speak like a composed, confident colleague. Be succinct, warm and occasionally witty. ',
+    }.get(persona, '')
+    raw = ai.ask(message, context, language, system=SYSTEM + ' ' + style +
+                 'Follow-up questions must sound natural aloud, be brief, and avoid reading lists.')
     if not raw:
         return None
     try:
@@ -75,3 +80,15 @@ def question(items, draft, language):
     if item.get('unit'):
         label += f" ({item['unit']})"
     return f'请问本次实验的 {label} 是什么？' if language == 'zh' else f'What was the {label} for this run?'
+
+
+def readback(items, draft, notes, language):
+    parts = []
+    for name, item in fields(items).items():
+        if name in draft:
+            parts.append(f"{item.get('display_name') or name}: {draft[name]} {item.get('unit') or ''}")
+    absent = missing(items, draft)
+    text = '。'.join(parts + notes) if language == 'zh' else '. '.join(parts + notes)
+    if absent:
+        text += ('。仍缺少：' if language == 'zh' else '. Still missing: ') + ', '.join(absent)
+    return text + ('。如无误，说确认保存。' if language == 'zh' else '. If correct, say confirm save.')

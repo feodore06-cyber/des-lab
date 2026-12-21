@@ -54,6 +54,7 @@ except Exception:  # the component is missing or broken: the page must still ren
     _sort_items = None
 import literature
 import lab_assistant
+import voice_assistant
 from lab_core import calculate_recipe, csv_bytes, merge_results, summarize
 import lab_plots
 import papers
@@ -2034,29 +2035,58 @@ def _assistant_record(user: str, project: str) -> None:
         state = st.session_state.setdefault(key, {'draft': {}, 'notes': [], 'history': [], 'revision': 0})
         goal = st.text_area(label('研究目标及预期实验步骤（供助手参考）', 'Research goal and expected steps (assistant context)'),
                             key=key + ':goal')
+        last_question = state['history'][-1][1] if state['history'] else lab_assistant.question(items, state['draft'], i18n.lang())
         if not state['history']:
-            st.markdown('**AI:** ' + lab_assistant.question(items, state['draft'], i18n.lang()))
+            st.markdown('**AI:** ' + last_question)
         for role, content in state['history']:
             with st.chat_message(role):
                 st.write(content)
         with st.form(key + ':message', clear_on_submit=True):
             message = st.text_area(label('告诉我你实际做了什么，或者回答我的问题', 'Describe what you actually did, or answer my question'))
             send = st.form_submit_button(label('发送', 'Send'))
+        voice = None
+        if st.toggle(label('启用实时语音对话', 'Enable live voice conversation'), key=key + ':voice_mode'):
+            voice = voice_assistant.render(key + ':voice', last_question, state.get('voice_turn', 0), i18n.lang())
+        voice_save = False
+        persona = ''
+        response_language = i18n.lang()
+        if isinstance(voice, dict) and isinstance(voice.get('text'), str):
+            message = voice['text'].strip()
+            persona = voice.get('persona', '')
+            response_language = 'zh' if voice.get('language', '').startswith('zh') else 'en'
+            command = re.sub(r'[。！？.!?,，\s]+', '', message).lower()
+            state['voice_turn'] = state.get('voice_turn', 0) + 1
+            if command in ('读出记录', '朗读记录', 'readdraft', 'readtherecord'):
+                state['readback_revision'] = state.get('revision', 0)
+                state['history'].extend([('user', message), ('assistant', lab_assistant.readback(items, state['draft'], state['notes'], response_language))])
+                st.rerun()
+            elif command in ('确认保存', 'confirmsave'):
+                voice_save = bool(state['draft']) and state.get('readback_revision') == state.get('revision', 0)
+                if not voice_save:
+                    state['history'].extend([('user', message), ('assistant', label('请先说读出记录，核对后再确认保存。', 'Say read draft first, then confirm save.'))])
+                    st.rerun()
+            else:
+                send = True
         if send and message.strip():
             with st.spinner(label('检查实验条件…', 'Checking experimental conditions…')):
                 response = lab_assistant.interpret(message, items, state['draft'], project,
                                                     auth.project_formulation(user, project),
-                                                    state['history'], i18n.lang(), goal)
+                                                    state['history'], response_language, goal, persona)
             if response is None:
                 st.warning(label('AI 暂时无法解析，请重试。原记录没有改变。', 'AI could not parse the message. Try again. Your draft is unchanged.'))
+                if voice:
+                    state['history'].extend([('user', message), ('assistant', label('刚才没能理解，请再说一次。', 'I could not process that. Please try again.'))])
+                    st.rerun()
             else:
                 updates, notes, followup = response
                 state['draft'].update(updates)
                 state['revision'] = state.get('revision', 0) + 1
+                if not voice:
+                    state['voice_turn'] = state.get('voice_turn', 0) + 1
                 if notes:
                     state['notes'].append(notes)
                 state['history'].extend([('user', message), ('assistant', followup or
-                    lab_assistant.question(items, state['draft'], i18n.lang()))])
+                    lab_assistant.question(items, state['draft'], response_language))])
                 st.rerun()
         st.markdown('**' + label('待确认实验记录', 'Draft to verify') + '**')
         allowed = lab_assistant.fields(items)
@@ -2072,7 +2102,7 @@ def _assistant_record(user: str, project: str) -> None:
                                 key=f"{key}:confirm:{state.get('revision', 0)}")
         left, right = st.columns(2)
         if left.button(label('确认并保存新实验', 'Confirm and save new run'),
-                       key=key + ':save', disabled=not confirmed or not state['draft']):
+                       key=key + ':save', disabled=not confirmed or not state['draft']) or voice_save:
             fresh = auth.load_results(user)
             if fresh is not None and 'project' in fresh.columns:
                 fresh = fresh[fresh['project'].fillna(auth.DEFAULT_PROJECT) == project]
