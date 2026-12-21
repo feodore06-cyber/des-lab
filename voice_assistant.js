@@ -20,15 +20,38 @@ export default function ({key, data, parentElement, setTriggerValue}) {
   }
   function voices() {
     const all = synth ? synth.getVoices() : [];
-    const same = all.filter(v => v.lang.toLowerCase().startsWith(s.language.slice(0,2)));
-    const list = same.length ? same : all;
-    const picker=$('voice'); if(!picker) return;
+    const lang = s.language.slice(0, 2).toLowerCase();
+    const sameLang = all.filter(v => v.lang.toLowerCase().startsWith(lang));
+    const male = /david|mark|guy|ryan|yunxi|yunyang|yunye|kangkang|male|george|daniel|leon/i;
+    const female = /zira|aria|jenny|sonia|xiaoxiao|xiaoyi|huihui|yaoyao|female|samantha|susan|ada/i;
+    const genderRe = s.persona === "male" ? male : female;
+    const sameGender = sameLang.filter(v => genderRe.test(v.name.toLowerCase()));
+    const picker = $("voice");
+    if (!picker) return;
     picker.replaceChildren();
-    for(const v of list){ const o=document.createElement('option'); o.value=v.voiceURI; o.textContent=v.name+' · '+v.lang; picker.append(o); }
-    const match=list.find(v=>v.voiceURI===s.voice);
-    const words=s.persona==='male' ? /david|mark|guy|ryan|yunxi|yunyang|male|george|daniel/ : /zira|aria|jenny|sonia|xiaoxiao|xiaoyi|female|samantha|susan/;
-    const chosen=match || list.find(v=>words.test(v.name.toLowerCase())) || list[0];
-    if(chosen){s.voice=chosen.voiceURI; picker.value=s.voice;}
+    for (const v of sameGender) {
+      const o = document.createElement("option");
+      o.value = v.voiceURI;
+      o.textContent = v.name;
+      picker.append(o);
+    }
+    // the same voice already chosen must survive a rerun
+    const keep = sameGender.find(v => v.voiceURI === s.voice);
+    const choice = keep || sameGender[0];
+    if (choice) {
+      s.voice = choice.voiceURI;
+      picker.value = s.voice;
+      picker.disabled = sameGender.length < 2;
+      status(s.status === "Ready" ? "Ready / 就绪" : s.status);
+    } else {
+      s.voice = "";
+      picker.disabled = true;
+      const label = s.language.toLowerCase().startsWith("zh") ? "中文" : "English";
+      status(sameLang.length
+        ? "No " + (s.persona === "male" ? "male" : "female") + " voice for " + label +
+          ". Add one in the OS speech settings, or switch persona / language."
+        : "No " + label + " voice installed. Add one in the OS speech settings, or switch language.");
+    }
   }
   function listen(){
     if(!s.active || s.waiting || s.recognition) return;

@@ -38,8 +38,8 @@ def interpret(message, items, draft, project, formulation, history, language, re
                'current_run': draft,
                'recent_dialogue': history[-8:], 'missing_variables': missing(items, draft)}
     style = {
-        'male': 'Speak like a calm, reliable colleague. Be concise, polite and occasionally dryly humorous. ',
-        'female': 'Speak like a composed, confident colleague. Be succinct, warm and occasionally witty. ',
+        'male': 'You are Leon, a calm, reliable colleague. Be concise, polite and occasionally dryly humorous. ',
+        'female': 'You are Ada, a composed, confident colleague. Be succinct, warm and occasionally witty. ',
     }.get(persona, '')
     raw = ai.ask(message, context, language, system=SYSTEM + ' ' + style +
                  'Follow-up questions must sound natural aloud, be brief, and avoid reading lists.')

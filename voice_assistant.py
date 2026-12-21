@@ -9,7 +9,7 @@ def render(key, question, turn, language):
         return None
     component = st.components.v2.component(
         'biomat_voice', html='''<div class="voice"><div class="line">
-        <label>角色 / Persona <select id="persona"><option value="male">Alden · 沉稳男声</option><option value="female">Ada · 从容女声</option></select></label>
+        <label>角色 / Persona <select id="persona"><option value="male">Leon · 沉稳男声</option><option value="female">Ada · 从容女声</option></select></label>
         <label>语言 / Language <select id="language"><option value="zh-CN">中文</option><option value="en-SG">English</option></select></label>
         <label>音色 / Voice <select id="voice"></select></label></div>
         <div class="line"><button id="preview">试听 / Preview</button><button id="start">开始语音 / Start voice</button><button id="stop" disabled>暂停 / Stop</button></div>
