@@ -19,6 +19,7 @@ import os
 import re
 import secrets
 import time
+import unicodedata
 from pathlib import Path
 
 import pandas as pd
@@ -251,14 +252,34 @@ def change_password(username: str, password: str) -> None:
     save_users(users)
 
 
+
+def _password_variants(password: str) -> list:
+    """The typed password first, then width- and space-normalised forms (Chinese IME damage).
+
+    Kept deliberately small: NFKC folds full-width brackets/colons to ASCII, and spaces are dropped.
+    Nothing else is normalised - case still matters.
+    """
+    raw = str(password or "")
+    forms = [raw]
+    normalized = unicodedata.normalize("NFKC", raw)
+    for candidate in (normalized, "".join(normalized.split())):
+        if candidate not in forms:
+            forms.append(candidate)
+    return forms
+
+
 def verify(identifier: str, password: str) -> bool:
     users = load_users()
     name = _find_user(users, identifier)
     entry = users.get(name) if name else None
     if not entry:
         return False
-    candidate = _hash(password, entry["salt"], int(entry.get("iterations", ITERATIONS)))
-    return hmac.compare_digest(candidate, entry["hash"])
+    iterations = int(entry.get("iterations", ITERATIONS))
+    for form in _password_variants(password):
+        candidate = _hash(form, entry["salt"], iterations)
+        if hmac.compare_digest(candidate, entry["hash"]):
+            return True
+    return False
 
 
 # ------------------------------------------------------- brute-force protection
