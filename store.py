@@ -18,6 +18,7 @@ import contextlib
 import json
 import math
 import os
+import time
 from typing import Any, Iterable
 
 import pandas as pd
@@ -158,6 +159,22 @@ def _rows(frame: pd.DataFrame) -> list[dict]:
 
 _POOL = None
 _POOL_URL = None
+_DOWN_UNTIL = 0.0
+
+
+def is_down() -> bool:
+    """True while a recent connection failure is still inside its cool-down window."""
+    return _DOWN_UNTIL > time.time()
+
+
+def _mark_down(seconds: int = 30) -> None:
+    global _DOWN_UNTIL
+    _DOWN_UNTIL = time.time() + seconds
+
+
+def clear_down() -> None:
+    global _DOWN_UNTIL
+    _DOWN_UNTIL = 0.0
 
 
 def close_pool() -> None:
@@ -180,11 +197,17 @@ def _pool(url: str):
 
     # autocommit: every statement is its own transaction, so a read costs one round trip instead of
     # a BEGIN/COMMIT pair on top of it (that was ~250 ms per query on a remote database)
-    pool = ConnectionPool(conninfo=url, min_size=1, max_size=4, timeout=5,
-                          kwargs={"connect_timeout": 15, "autocommit": True}, open=True)
-    with pool.connection() as conn:  # make sure the schema exists, once per process
-        conn.execute(SCHEMA)
-        conn.commit()
+    # short timeouts: a dead database must fail in seconds, not stall every click for ~13 s
+    try:
+        pool = ConnectionPool(conninfo=url, min_size=1, max_size=4, timeout=3,
+                              kwargs={"connect_timeout": 5, "autocommit": True}, open=True)
+        with pool.connection() as conn:  # make sure the schema exists, once per process
+            conn.execute(SCHEMA)
+            conn.commit()
+    except Exception:
+        _mark_down(30)
+        raise
+    clear_down()
     _POOL, _POOL_URL = pool, url
     return pool
 
@@ -199,7 +222,7 @@ class _SingleConnection:
     def connection(self):
         import psycopg
 
-        conn = psycopg.connect(self.url, connect_timeout=15, autocommit=True)
+        conn = psycopg.connect(self.url, connect_timeout=5, autocommit=True)
         try:
             conn.execute(SCHEMA)
             yield conn
@@ -212,6 +235,9 @@ def _connect():
     url = database_url()
     if not url:
         raise RuntimeError("no database is configured for this deployment")
+    if is_down():
+        # do not pay the timeout again for 30 s; callers fall back or show the message
+        raise RuntimeError("database is unreachable (cool-down)")
     try:
         return _pool(url).connection()
     except ImportError:  # the pool package is missing (older deployment, trimmed environment)

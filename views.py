@@ -53,6 +53,7 @@ try:  # optional: dragging rows; without it the up/down buttons below still work
 except Exception:  # the component is missing or broken: the page must still render
     _sort_items = None
 import literature
+import lab_assistant
 from lab_core import calculate_recipe, csv_bytes, merge_results, summarize
 import lab_plots
 import papers
@@ -1716,8 +1717,7 @@ def _experiment_panel(user: str | None, name: str) -> None:
     """One experiment, read like a report: overview, formulation, process, results, records."""
     frame = auth.load_results(user)
     if frame is None or frame.empty:
-        st.info(t("res.empty_records"))
-        return
+        frame = pd.DataFrame(columns=['project'])
     frame = frame.copy()
     if "project" not in frame.columns:
         frame = frame.assign(project=auth.DEFAULT_PROJECT)
@@ -2013,6 +2013,83 @@ def _looks_duplicate(frame: pd.DataFrame, sample_id: str, lignin_mg: float,
     return False
 
 
+def _assistant_record(user: str, project: str) -> None:
+    if auth.is_readonly():
+        return
+    zh = i18n.lang() == 'zh'
+    def label(chinese, english):
+        return chinese if zh else english
+
+    items = auth.project_variable_items(user, project)
+    key = f'lab_assistant:{user}:{project}'
+    with st.expander(label('AI 实验助手 · 对话记录', 'AI Lab Assistant · Conversational recording')):
+        if not lab_assistant.fields(items):
+            st.info(label('请先定义项目变量。', 'Define the project variables first.'))
+            return
+        st.caption(label('可使用电脑语音听写输入。AI 会根据项目变量主动追问，提交的实验内容会发送给已配置的 AI 服务。',
+                         'Use your computer’s voice dictation to speak. The assistant asks about missing project variables. Submitted experimental text is sent to the configured AI provider.'))
+        if not ai.available():
+            st.info(label('尚未配置 AI 服务。下方仍可手动录入实验。', 'AI is not configured. Manual recording is available below.'))
+            return
+        state = st.session_state.setdefault(key, {'draft': {}, 'notes': [], 'history': [], 'revision': 0})
+        goal = st.text_area(label('研究目标及预期实验步骤（供助手参考）', 'Research goal and expected steps (assistant context)'),
+                            key=key + ':goal')
+        if not state['history']:
+            st.markdown('**AI:** ' + lab_assistant.question(items, state['draft'], i18n.lang()))
+        for role, content in state['history']:
+            with st.chat_message(role):
+                st.write(content)
+        with st.form(key + ':message', clear_on_submit=True):
+            message = st.text_area(label('告诉我你实际做了什么，或者回答我的问题', 'Describe what you actually did, or answer my question'))
+            send = st.form_submit_button(label('发送', 'Send'))
+        if send and message.strip():
+            with st.spinner(label('检查实验条件…', 'Checking experimental conditions…')):
+                response = lab_assistant.interpret(message, items, state['draft'], project,
+                                                    auth.project_formulation(user, project),
+                                                    state['history'], i18n.lang(), goal)
+            if response is None:
+                st.warning(label('AI 暂时无法解析，请重试。原记录没有改变。', 'AI could not parse the message. Try again. Your draft is unchanged.'))
+            else:
+                updates, notes, followup = response
+                state['draft'].update(updates)
+                state['revision'] = state.get('revision', 0) + 1
+                if notes:
+                    state['notes'].append(notes)
+                state['history'].extend([('user', message), ('assistant', followup or
+                    lab_assistant.question(items, state['draft'], i18n.lang()))])
+                st.rerun()
+        st.markdown('**' + label('待确认实验记录', 'Draft to verify') + '**')
+        allowed = lab_assistant.fields(items)
+        st.dataframe([{'Variable': name, 'Value': state['draft'].get(name), 'Unit': item.get('unit', '')}
+                      for name, item in allowed.items()], hide_index=True)
+        if state['notes']:
+            st.write('; '.join(state['notes']))
+        absent = lab_assistant.missing(items, state['draft'])
+        if absent:
+            st.caption(label('仍未记录：', 'Still unrecorded: ') + ', '.join(absent))
+        confirmed = st.checkbox(label('我已检查所有数值、单位与备注，允许保留未测字段为空',
+                                      'I verified the values, units and notes; leave unmeasured fields blank'),
+                                key=f"{key}:confirm:{state.get('revision', 0)}")
+        left, right = st.columns(2)
+        if left.button(label('确认并保存新实验', 'Confirm and save new run'),
+                       key=key + ':save', disabled=not confirmed or not state['draft']):
+            fresh = auth.load_results(user)
+            if fresh is not None and 'project' in fresh.columns:
+                fresh = fresh[fresh['project'].fillna(auth.DEFAULT_PROJECT) == project]
+            row = {name: state['draft'][name] for name in allowed if name in state['draft']}
+            row.update(sample_id=_next_sample_id(fresh), project=project,
+                       notes='; '.join(state['notes']), recorded_at=time.strftime('%Y-%m-%d %H:%M'))
+            row = derive.recompute(row, items)
+            auth.save_results(user, pd.DataFrame([row]), append=True)
+            del st.session_state[key]
+            st.session_state['ws_open'] = project
+            st.session_state['ws_mode'] = 'open'
+            st.rerun()
+        if right.button(label('清空本次草稿', 'Clear this draft'), key=key + ':reset'):
+            del st.session_state[key]
+            st.rerun()
+
+
 def _record_tab(user: str | None, project: str = auth.DEFAULT_PROJECT) -> None:
     """Type one run in by hand: the yield is computed, the row goes into the records."""
     if not user:
@@ -2023,6 +2100,7 @@ def _record_tab(user: str | None, project: str = auth.DEFAULT_PROJECT) -> None:
     # the next sample ID counts inside this project only: EXP-05 after EXP-04 of the same project
     if "project" in saved.columns and project:
         saved = saved[saved["project"].fillna(auth.DEFAULT_PROJECT) == project]
+    _assistant_record(user, project)
     # the next ID is decided by this project's rows: when the project changes, or when its rows
     # change (a run was just saved), put the right value in the field instead of keeping a stale one
     expected = _next_sample_id(saved)

@@ -628,6 +628,11 @@ def logout() -> None:
 def login(username: str, password: str) -> bool:
     """Sign in, with a temporary lock after MAX_ATTEMPTS wrong passwords."""
     name = _find_user(load_users(), username)
+    if not name and store.enabled() and store.is_down():
+        # accounts live in the database; when it is unreachable the honest answer is not
+        # "wrong password"
+        st.session_state[LOGIN_ERROR] = "unavailable"
+        return False
     state = _lock_state(name) if name else {"failed": 0, "locked_until": None}
     until = state.get("locked_until")
     if until and until > _now():
@@ -1238,6 +1243,8 @@ def login_form(logo_url: str | None = None) -> None:
                 kind = st.session_state.get(LOGIN_ERROR)
                 if kind == "locked":
                     st.error(t("login.locked", until=st.session_state.get("login_locked_until", "")))
+                elif kind == "unavailable":
+                    st.error(t("login.unavailable"))
                 elif kind == "expired":
                     st.info(t("login.expired"))
                 else:

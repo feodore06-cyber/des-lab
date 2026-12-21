@@ -107,7 +107,7 @@ ASK_SYSTEM = (
 )
 
 
-def ask(question: str, context: dict, language: str = "en") -> str | None:
+def ask(question: str, context: dict, language: str = "en", *, system: str = ASK_SYSTEM) -> str | None:
     """Answer a free-form question about the comparison on screen."""
     text = " ".join(str(question or "").split())
     if not text:
@@ -119,7 +119,7 @@ def ask(question: str, context: dict, language: str = "en") -> str | None:
         "model": config["model"],
         "temperature": 0.3,
         "messages": [
-            {"role": "system", "content": ASK_SYSTEM},
+            {"role": "system", "content": system},
             {"role": "user", "content": json.dumps(
                 {"question": text, "context": context,
                  "answer_in": "Chinese" if language == "zh" else "English"},
