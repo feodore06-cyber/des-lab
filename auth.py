@@ -42,7 +42,8 @@ ROLE_INTERN = "intern"
 EXPIRY_KEY = "expires_at"
 MODE_KEY = "login_mode"          # "signin" or "signup"
 DATA_DIR_ENV = "DESLAB_DATA_DIR"
-INVITE_ENV = "DESLAB_INVITE_CODE"      # when set, sign-up requires this code
+INVITE_ENV = "DESLAB_INVITE_CODE"
+OWNER_RESET_ENV = "DESLAB_OWNER_RESET"      # when set, sign-up requires this code
 HOSTED_ENV = "DESLAB_HOSTED"           # when set, warn that storage is ephemeral
 ADMIN_ENV = "DESLAB_ADMINS"             # comma separated list of admin usernames
 DEFAULT_ADMINS = ("Chuanyu",)
@@ -1172,6 +1173,24 @@ def _reset_form(token: str) -> None:
                 st.error(t("reset.bad"))
 
 
+
+def owner_reset_password(identifier: str, code: str, new_password: str) -> str | None:
+    """Owner-only recovery path: needs the DESLAB_OWNER_RESET secret, never email.
+
+    Returns the account name on success, or None (bad code, unknown account, short password).
+    """
+    expected = _flag(OWNER_RESET_ENV)
+    if not expected or not code or not hmac.compare_digest(str(code), str(expected)):
+        return None
+    if len(new_password or "") < 6:
+        return None
+    name = _find_user(load_users(), identifier)
+    if not name:
+        return None
+    change_password(name, new_password)
+    return name
+
+
 def login_form(logo_url: str | None = None) -> None:
     """Render the sign-in gate. Caller stops the script when it returns.
 
@@ -1257,6 +1276,36 @@ def login_form(logo_url: str | None = None) -> None:
         if st.button(t("login.create"), use_container_width=True, key="go_signup"):
             st.session_state[MODE_KEY] = SIGNUP
             st.rerun()
+        with st.expander(t("login.diag_title"), expanded=False):
+            try:
+                found = load_users()
+                names = ", ".join(sorted(found)) if found else "(none)"
+                where = "database" if store.enabled() else "local file"
+                state = ("database unreachable" if store.enabled() and store.is_down()
+                         else "database reachable")
+                st.caption(t("login.diag_line", n=len(found), names=names, where=where,
+                             state=state))
+            except Exception as exc:  # diagnostics must never break the page
+                st.caption(f"diagnostics failed: {type(exc).__name__}")
+        if _flag(OWNER_RESET_ENV):
+            with st.expander(t("login.owner_reset"), expanded=False):
+                with st.form("owner_reset"):
+                    who = st.text_input(t("login.owner_user"))
+                    code = st.text_input(t("login.owner_code"), type="password")
+                    fresh = st.text_input(t("login.owner_new"), type="password")
+                    again = st.text_input(t("login.owner_repeat"), type="password")
+                    go = st.form_submit_button(t("login.owner_apply"))
+                if go:
+                    if fresh != again:
+                        st.error(t("signup.pw_mismatch"))
+                    elif len(fresh) < 6:
+                        st.error(t("guide.pw_short"))
+                    elif owner_reset_password(who, code, fresh):
+                        if login(who, fresh):
+                            st.session_state.pop(MODE_KEY, None)
+                            st.rerun()
+                    else:
+                        st.error(t("login.owner_bad"))
 
 def rename_project(username: str, old: str, new: str) -> str:
     require_write()
