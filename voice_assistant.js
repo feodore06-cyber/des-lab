@@ -6,21 +6,32 @@ const sessions = new Map();
 const PERSONAS = {
   male: {
     rate: 0.94, pitch: 0.92,
-    hints: /david|mark|guy|ryan|yunxi|yunyang|yunye|kangkang|male|george|daniel|leon/i,
+    hints: /david|mark|guy|ryan|yunxi|yunyang|yunye|kangkang|\bmale\b|george|daniel|\bleon\b/i,
   },
   female: {
     rate: 0.97, pitch: 0.99,
-    hints: /zira|aria|jenny|sonia|xiaoxiao|xiaoyi|huihui|yaoyao|female|samantha|susan|ada/i,
+    hints: /zira|aria|jenny|sonia|xiaoxiao|xiaoyi|huihui|yaoyao|\bfemale\b|samantha|susan|\bada\b/i,
   },
 };
 const NATURAL = /natural|neural|premium|enhanced|wavenet|studio/i;
 
-function cleanSpeech(text) {
+const SAMPLES = {
+  en: ['Understood. What was the reaction temperature?', 'I have recorded three grams of dry biomass.',
+       'Was the molar ratio one to two, or two to one?', 'Did you use a ball mill after heating?',
+       'We are still missing the reaction time.', 'No problem. We can leave that measurement blank.',
+       'The sample was heated at one hundred and twenty degrees Celsius.', 'Before I save, let us verify the record.',
+       'That is inconsistent with the earlier value. Which one is correct?', 'Done. Your experiment is ready to review.'],
+  zh: ['收到。这次反应的温度是多少？','已经记录三克干生物质。','请确认摩尔比是一比二，还是二比一？',
+       '加热之后，你有没有进行球磨？','现在还缺反应时间。','没关系，我们可以先把这个测量值留空。',
+       '已记录，加热温度是一百二十摄氏度。','保存之前，我们先核对一下记录。','这个数值和之前的不同，哪个才是正确的？','好了。实验记录已准备好，可以核对。']
+};
+
+function cleanSpeech(text, language) {
   return String(text || '')
     .replace(/[*#`_>]/g, '')
     .replace(/^\s*[-•]\s*/gm, '')
     .replace(/^\s*\d+[.)、]\s*/gm, '')
-    .replace(/\n+/g, '。')
+    .replace(/\n+/g, language.startsWith('zh') ? '。' : '. ')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -32,13 +43,13 @@ export default function ({key, data, parentElement, setTriggerValue}) {
   let s = sessions.get(key);
   if (!s) {
     s = {active:false, waiting:false, recognition:null, turn:null, persona:'male',
-         language:data.language === 'zh' ? 'zh-CN' : 'en-US', voice:'', rate:null,
+         language:data.language === 'zh' ? 'zh-CN' : 'en-US', voice:'', rate:null, pitch:null, sample:0,
          generation:0, status:'Ready', heartbeat:null};
     sessions.set(key, s);
   }
   const defaults = () => PERSONAS[s.persona] || PERSONAS.male;
   const status = text => { s.status = text; const el = $('status'); if(el) el.textContent = text; };
-  const controls = () => { $('start').disabled = s.active || !Recognition || !synth; $('stop').disabled = !s.active; };
+  const controls = () => { $('start').disabled = s.active || !Recognition || !synth || !s.voice; $('preview').disabled = !synth || !s.voice; $('stop').disabled = !s.active; };
   function clearHeartbeat() {
     if (s.heartbeat) { clearInterval(s.heartbeat); s.heartbeat = null; }
   }
@@ -77,8 +88,10 @@ export default function ({key, data, parentElement, setTriggerValue}) {
       picker.value = s.voice;
       picker.disabled = sameGender.length < 2;
       if (!s.active) status("Ready / 就绪");
+      $('engine').textContent = `${NATURAL.test(choice.name) ? 'Natural / Neural' : 'Installed system voice'} · ${choice.name}`;
     } else {
       s.voice = "";
+      $('engine').textContent = 'No matching voice / 没有可用的匹配音色';
       picker.disabled = true;
       const label = s.language.toLowerCase().startsWith("zh") ? "中文" : "English";
       status(sameLang.length
@@ -86,6 +99,13 @@ export default function ({key, data, parentElement, setTriggerValue}) {
           ". Add one in the OS speech settings, or switch persona / language."
         : "No " + label + " voice installed. Add one in the OS speech settings, or switch language.");
     }
+    controls();
+  }
+  function samples(){
+    const list=SAMPLES[s.language.startsWith('zh')?'zh':'en'];
+    const picker=$('sample'); picker.replaceChildren();
+    list.forEach((line,i)=>{const o=document.createElement('option');o.value=i;o.textContent=`${i+1}. ${line}`;picker.append(o);});
+    picker.value=String(s.sample);
   }
   function listen(){
     if(!s.active || s.waiting || s.recognition) return;
@@ -109,11 +129,11 @@ export default function ({key, data, parentElement, setTriggerValue}) {
     if(!synth){status('Speech synthesis not available');return;}
     if(s.recognition){s.recognition.abort();s.recognition=null;}
     const generation=++s.generation; synth.cancel(); clearHeartbeat();
-    const u=new SpeechSynthesisUtterance(cleanSpeech(text));
+    const u=new SpeechSynthesisUtterance(cleanSpeech(text, s.language));
     const voice=synth.getVoices().find(v=>v.voiceURI===s.voice);
     if(voice){u.voice=voice;u.lang=voice.lang;}else{u.lang=s.language;}
     const d=defaults();
-    u.rate=s.rate || d.rate; u.pitch=d.pitch; u.volume=1;
+    u.rate=s.rate || d.rate; u.pitch=s.pitch || d.pitch; u.volume=1;
     status('Speaking… / 正在说话');
     u.onend=()=>{clearHeartbeat();if(generation!==s.generation)return;if(resume&&s.active)listen();else status('Ready / 就绪');};
     u.onerror=()=>{clearHeartbeat();if(generation===s.generation)stop('Speech playback failed / 语音播放失败，请重新开始');};
@@ -123,12 +143,15 @@ export default function ({key, data, parentElement, setTriggerValue}) {
   }
   s.send=setTriggerValue;
   $('persona').value=s.persona; $('language').value=s.language;
-  if ($('rate')) $('rate').value = s.rate || defaults().rate;
-  $('persona').onchange=()=>{s.persona=$('persona').value;s.voice='';s.rate=null;if($('rate'))$('rate').value=defaults().rate;voices();};
-  $('language').onchange=()=>{stop();s.language=$('language').value;s.voice='';voices();};
-  $('voice').onchange=()=>{s.voice=$('voice').value;};
-  if ($('rate')) $('rate').onchange=()=>{s.rate=parseFloat($('rate').value)||null;};
-  $('preview').onclick=()=>{stop();speak(s.language.startsWith('zh')?'收到。实验记录已准备好。请告诉我，这次反应的温度是多少？':'Understood. Your record is ready. What was the reaction temperature this time?',false);};
+  function sliders(){ $('rate').value=s.rate||defaults().rate; $('pitch').value=s.pitch||defaults().pitch; $('rateValue').textContent=Number($('rate').value).toFixed(2); $('pitchValue').textContent=Number($('pitch').value).toFixed(2); }
+  sliders(); samples();
+  $('persona').onchange=()=>{stop();s.persona=$('persona').value;s.voice='';s.rate=null;s.pitch=null;sliders();voices();};
+  $('language').onchange=()=>{stop();s.language=$('language').value;s.voice='';voices();samples();};
+  $('voice').onchange=()=>{stop();s.voice=$('voice').value;voices();};
+  $('rate').oninput=()=>{s.rate=parseFloat($('rate').value)||null;sliders();};
+  $('pitch').oninput=()=>{s.pitch=parseFloat($('pitch').value)||null;sliders();};
+  $('sample').onchange=()=>{s.sample=Number($('sample').value);};
+  $('preview').onclick=()=>{stop();speak(SAMPLES[s.language.startsWith('zh')?'zh':'en'][s.sample],false);};
   $('start').onclick=()=>{s.active=true;s.waiting=false;s.turn=data.turn;controls();speak(data.question,true);};
   $('stop').onclick=()=>stop();
   voices(); if(synth&&!s.voiceListener){s.voiceListener=voices;synth.addEventListener('voiceschanged',voices);}
