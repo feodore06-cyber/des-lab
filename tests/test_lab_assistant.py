@@ -10,6 +10,11 @@ def assistant_page():
     views._assistant_record('review-user', 'DES')
 
 
+def voice_page():
+    import voice_assistant
+    voice_assistant.render('test-voice', 'What was the temperature?', 0, 'en')
+
+
 class AssistantTests(unittest.TestCase):
     def setUp(self):
         self.items = [
@@ -46,6 +51,12 @@ class AssistantTests(unittest.TestCase):
 
     def test_next_question_uses_current_project_fields(self):
         self.assertIn('time_min (min)', assistant.question(self.items, {'temperature_c': 120}, 'zh'))
+
+    def test_voice_component_registers_without_asset_manifest(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_function(voice_page, default_timeout=30).run()
+        self.assertFalse(at.exception)
 
     def test_conversation_requires_confirmation_and_saves_only_on_click(self):
         from streamlit.testing.v1 import AppTest
